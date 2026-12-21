@@ -10,3 +10,5 @@ langchain-google-genai
 chromadb
 sentence-transformers
 grandalf
+fastapi
+uvicorn[standard]
