@@ -1,0 +1,19 @@
+from api.services.audit_service import AuditService
+from api.services.github_service import GithubService
+
+
+class GitHubAuditService:
+
+    def __init__(
+        self,
+        github_service: GithubService,
+        audit_service: AuditService,
+    ):
+        self.github_service = github_service
+        self.audit_service = audit_service
+
+    def audit(self, repository_url: str):
+        with self.github_service.clone_repository(
+            repository_url
+        ) as project_path:
+            return self.audit_service.audit(project_path)

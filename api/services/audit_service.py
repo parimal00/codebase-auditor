@@ -6,9 +6,7 @@ from main import run_audit
 
 
 class AuditService:
-
-    def audit(self, project_path: str):
-        target_dir = Path(project_path)
+    def audit(self, target_dir: Path):
 
         if not target_dir.exists():
             raise HTTPException(
