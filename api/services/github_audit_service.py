@@ -17,3 +17,8 @@ class GitHubAuditService:
             repository_url
         ) as project_path:
             return self.audit_service.audit(project_path)
+        
+    async def stream_audit(self, repository_url: str):
+        with self.github_service.clone_repository(repository_url) as project_path:
+            async for event in self.audit_service.stream_audit(project_path):
+                yield event

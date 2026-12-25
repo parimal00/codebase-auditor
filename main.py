@@ -236,8 +236,84 @@ def run_ingestion(args):
         console.print("\n[bold cyan]RAG Response[/bold cyan]")
         pprint(final_state.get("rag_response", {}))
 
+async def stream_codebase_analysis(
+    target_dir: Path,
+    query: str
+):
+    walker, files, parsed_data = prepare_codebase(target_dir)
 
+    with console.status("[cyan]Indexing codebase...[/cyan]"):
+        vector_store = CodebaseVectorStore()
+        vector_store.index_parsed_ast(parsed_data, walker)
+
+    initial_state = build_initial_state(
+        target_dir,
+        files,
+        parsed_data,
+        query
+    )
+
+    app = build_audit_graph()
+
+    # Tell the frontend that the audit has started.
+    yield {
+        "event": "status",
+        "data": {"message": "Starting codebase analysis..."}
+    }
+
+    completed_auditors = set()
+
+    async for chunk in app.astream(
+        initial_state,
+        stream_mode="updates"
+    ):
+        for node_name, node_output in chunk.items():
+            if node_name in {
+                "architecture_auditor",
+                "quality_auditor",
+                "security_auditor"
+            }:
+                completed_auditors.add(node_name)
+
+                if len(completed_auditors) == 3:
+                    yield {
+                        "event": "analysis_complete",
+                        "data": {
+                            "message": "Analysis complete. Processing findings..."
+                        }
+                    }
+
+            elif node_name == "finding_deduplicator":
+                yield {
+                    "event": "deduplicating",
+                    "data": {
+                        "findings": node_output.get("findings", [])
+                    }
+                }
+            elif node_name == "finding_prioritizer":
+                yield {
+                    "event": "priotizizing",
+                    "data": {
+                        "findings": node_output.get("findings", [])
+                    }
+                }
+
+            elif node_name == "improvement_suggestion":
+                yield {
+                    "event": "suggestions",
+                    "data": {
+                        "suggestions": node_output.get(
+                            "improvement_suggestions", []
+                        )
+                    }
+                }
+
+    yield {
+        "event": "completed",
+        "data": {"message": "Audit completed successfully."}
+    }
 def main():
+    
     args = get_arguments()
     
 
