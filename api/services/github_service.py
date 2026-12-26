@@ -5,7 +5,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
-
+from contextlib import AsyncExitStack
+from starlette.concurrency import run_in_threadpool
 
 class GithubService:
 
@@ -78,3 +79,17 @@ class GithubService:
                 raise RuntimeError(
                     f"Failed to clone repository: {exc.stderr[-1000:]}"
                 )
+
+    async def clone_repository_async(
+        self,
+        repository_url: str,
+        stack: AsyncExitStack,
+)   :
+        clone_context = self.clone_repository(repository_url)
+
+        project_path = await run_in_threadpool(
+            stack.enter_context,
+            clone_context,
+        )
+
+        return project_path

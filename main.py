@@ -18,6 +18,8 @@ from src.reporting.console_reporter import display_audit_report
 from src.reporting.exporter import export_report
 from src.vector_store.code_indexer import CodebaseVectorStore
 import traceback
+from pathlib import Path
+from starlette.concurrency import run_in_threadpool
 
 console = Console()
 
@@ -236,15 +238,12 @@ def run_ingestion(args):
         console.print("\n[bold cyan]RAG Response[/bold cyan]")
         pprint(final_state.get("rag_response", {}))
 
-async def stream_codebase_analysis(
-    target_dir: Path,
-    query: str
-):
+def prepare_streaming_audit(target_dir: Path, query: str):
+
     walker, files, parsed_data = prepare_codebase(target_dir)
 
-    with console.status("[cyan]Indexing codebase...[/cyan]"):
-        vector_store = CodebaseVectorStore()
-        vector_store.index_parsed_ast(parsed_data, walker)
+    vector_store = CodebaseVectorStore()
+    vector_store.index_parsed_ast(parsed_data, walker)
 
     initial_state = build_initial_state(
         target_dir,
@@ -255,63 +254,84 @@ async def stream_codebase_analysis(
 
     app = build_audit_graph()
 
-    # Tell the frontend that the audit has started.
-    yield {
-        "event": "status",
-        "data": {"message": "Starting codebase analysis..."}
-    }
+    return app, initial_state
 
-    completed_auditors = set()
+async def stream_codebase_analysis(
+    target_dir: Path,
+    query: str
+):
+    try:
+        app, initial_state = await run_in_threadpool(
+            prepare_streaming_audit,
+            target_dir,
+            query
+        )
 
-    async for chunk in app.astream(
-        initial_state,
-        stream_mode="updates"
-    ):
-        for node_name, node_output in chunk.items():
-            if node_name in {
-                "architecture_auditor",
-                "quality_auditor",
-                "security_auditor"
-            }:
-                completed_auditors.add(node_name)
+        # Tell the frontend that the audit has started.
+        yield {
+            "event": "status",
+            "data": {"message": "Starting codebase analysis..."}
+        }
 
-                if len(completed_auditors) == 3:
+        completed_auditors = set()
+    
+        async for chunk in app.astream(
+            initial_state,
+            stream_mode="updates"
+        ):
+            for node_name, node_output in chunk.items():
+                if node_name in {
+                    "architecture_auditor",
+                    "quality_auditor",
+                    "security_auditor"
+                }:
+                    completed_auditors.add(node_name)
+
+                    if len(completed_auditors) == 3:
+                        yield {
+                            "event": "analysis_complete",
+                            "data": {
+                                "message": "Analysis complete. Processing findings..."
+                            }
+                        }
+
+                elif node_name == "finding_deduplicator":
                     yield {
-                        "event": "analysis_complete",
+                        "event": "deduplicating",
                         "data": {
-                            "message": "Analysis complete. Processing findings..."
+                            "findings": node_output.get("findings", [])
+                        }
+                    }
+                elif node_name == "finding_prioritizer":
+                    yield {
+                        "event": "priotizizing",
+                        "data": {
+                            "findings": node_output.get("findings", [])
                         }
                     }
 
-            elif node_name == "finding_deduplicator":
-                yield {
-                    "event": "deduplicating",
-                    "data": {
-                        "findings": node_output.get("findings", [])
+                elif node_name == "improvement_suggestion":
+                    yield {
+                        "event": "suggestions",
+                        "data": {
+                            "suggestions": node_output.get(
+                                "improvement_suggestions", []
+                            )
+                        }
                     }
-                }
-            elif node_name == "finding_prioritizer":
-                yield {
-                    "event": "priotizizing",
-                    "data": {
-                        "findings": node_output.get("findings", [])
-                    }
-                }
-
-            elif node_name == "improvement_suggestion":
-                yield {
-                    "event": "suggestions",
-                    "data": {
-                        "suggestions": node_output.get(
-                            "improvement_suggestions", []
-                        )
-                    }
-                }
-
-    yield {
-        "event": "completed",
-        "data": {"message": "Audit completed successfully."}
-    }
+            yield {
+                "event": "completed",
+                "data": {"message": "Audit completed successfully."}
+            }
+    except Exception:
+        yield {
+            "event": "error",
+            "data": {
+                "message": "An error occurred during codebase analysis."
+            }
+        }
+        return
+    
 def main():
     
     args = get_arguments()
