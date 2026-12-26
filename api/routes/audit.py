@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends, HTTPException
+from fastapi import APIRouter,Depends,Request, HTTPException
 
 from api.schemas.audit import AuditRequest, AuditResponse, GitHubAuditRequest
 from main import run_audit
@@ -12,9 +12,8 @@ from api.services.github_audit_service import GitHubAuditService
 from fastapi.responses import StreamingResponse
 import asyncio
 import json
-
 router = APIRouter(prefix="/audit", tags=["Audit"])
-
+from contextlib import aclosing
 @router.post("/")
 def audit_project(request: AuditRequest):
     result = AuditService().audit(Path(request.project_path))
@@ -47,6 +46,7 @@ async def audit_github(
     
 @router.post("/github/stream")
 async def audit_github_stream(
+    http_request: Request,
     request: GitHubAuditRequest,
     github_audit_service: GitHubAuditService = Depends(
         get_github_audit_service
@@ -54,13 +54,17 @@ async def audit_github_stream(
 ):
 
     async def event_generator():
-        async for event in github_audit_service.stream_audit(
-            str(request.repository_url)
-        ):
-            yield (
-                f"event: {event['event']}\n"
-                f"data: {json.dumps(event['data'])}\n\n"
+        async with aclosing(
+            github_audit_service.stream_audit(
+                str(request.repository_url)
             )
+        ) as audit_stream:
+
+            async for event in audit_stream:
+                yield (
+                    f"event: {event['event']}\n"
+                    f"data: {json.dumps(event['data'])}\n\n"
+                )
 
     return StreamingResponse(
         event_generator(),

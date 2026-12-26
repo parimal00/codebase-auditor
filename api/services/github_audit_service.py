@@ -1,6 +1,7 @@
 from api.services.audit_service import AuditService
 from api.services.github_service import GithubService
 from contextlib import AsyncExitStack
+from starlette.concurrency import run_in_threadpool
 
 class GitHubAuditService:
 
@@ -25,10 +26,13 @@ class GitHubAuditService:
                 
     async def stream_audit(self, repository_url: str):
         async with AsyncExitStack() as stack:
-            project_path = await self.github_service.clone_repository_async(
-                repository_url,
-                stack,
-            )
+            try:
+                project_path = await self.github_service.clone_repository_async(
+                    repository_url,
+                    stack,
+                )
 
-            async for event in self.audit_service.stream_audit(project_path):
-                yield event
+                async for event in self.audit_service.stream_audit(project_path):
+                    yield event
+            except Exception:
+                await run_in_threadpool(stack.close)
